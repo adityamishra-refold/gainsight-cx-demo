@@ -208,13 +208,14 @@ function MapEditor({ f, rows, onChange, error }: { f: ProjectConfigField; rows: 
         <span className="shrink-0 text-xs text-muted">{rows.filter((r) => r.lhs && r.rhs).length} mapped</span>
       </div>
       <div className="overflow-hidden rounded-xl border border-line">
-        <table className="w-full text-sm">
+        {/* Fixed layout: both sides get equal width whatever their option labels' lengths. */}
+        <table className="w-full table-fixed text-sm">
           <thead>
             <tr className="border-b border-line bg-canvas/60 text-left text-[11px] uppercase tracking-wide text-muted">
               <th className="px-4 py-2 font-semibold">{lhs?.name ?? 'Source'}</th>
-              <th className="w-8" />
-              <th className="px-4 py-2 font-semibold">{rhs?.name ?? 'Destination'}</th>
               <th className="w-10" />
+              <th className="px-4 py-2 font-semibold">{rhs?.name ?? 'Destination'}</th>
+              <th className="w-12" />
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
