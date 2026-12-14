@@ -74,6 +74,43 @@ export interface ListParams {
   [key: string]: string | number | undefined;
 }
 
+export type SortOption = { value: string; label: string; sql: string };
+
+/** Sort choices for each list. The first entry is the default and is used when no (or an unknown) sort is given. */
+export const SORTS: Record<'accounts' | 'contacts' | 'tickets', SortOption[]> = {
+  accounts: [
+    { value: 'updated', label: 'Last modified', sql: 'updated_at desc' },
+    { value: 'created', label: 'Recently added', sql: 'created_at desc' },
+    { value: 'oldest', label: 'Oldest first', sql: 'created_at asc' },
+    { value: 'name', label: 'Name A–Z', sql: 'name asc' },
+    { value: 'name_desc', label: 'Name Z–A', sql: 'name desc' },
+    { value: 'arr', label: 'Highest ARR', sql: 'arr desc nulls last' },
+    { value: 'health', label: 'Lowest health', sql: 'health_score asc nulls last' },
+    { value: 'renewal', label: 'Soonest renewal', sql: 'renewal_date asc nulls last' },
+  ],
+  contacts: [
+    { value: 'updated', label: 'Last modified', sql: 'c.updated_at desc' },
+    { value: 'created', label: 'Recently added', sql: 'c.created_at desc' },
+    { value: 'oldest', label: 'Oldest first', sql: 'c.created_at asc' },
+    { value: 'name', label: 'Name A–Z', sql: 'c.last_name asc nulls last, c.first_name asc' },
+    { value: 'name_desc', label: 'Name Z–A', sql: 'c.last_name desc nulls last, c.first_name desc' },
+    { value: 'customer', label: 'Customer A–Z', sql: 'a.name asc nulls last' },
+  ],
+  tickets: [
+    { value: 'updated', label: 'Last modified', sql: 't.updated_at desc' },
+    { value: 'created', label: 'Recently added', sql: 'coalesce(t.opened_at, t.created_at) desc' },
+    { value: 'oldest', label: 'Oldest first', sql: 'coalesce(t.opened_at, t.created_at) asc' },
+    { value: 'priority', label: 'Highest priority', sql: "case t.priority when 'urgent' then 0 when 'high' then 1 when 'normal' then 2 when 'low' then 3 else 4 end, t.updated_at desc" },
+    { value: 'status', label: 'Status', sql: "case t.status when 'new' then 0 when 'open' then 1 when 'pending' then 2 when 'on_hold' then 3 when 'solved' then 4 when 'closed' then 5 else 6 end, t.updated_at desc" },
+    { value: 'customer', label: 'Customer A–Z', sql: 'a.name asc nulls last, t.updated_at desc' },
+  ],
+};
+
+function sortSql(list: keyof typeof SORTS, value: unknown): string {
+  const opts = SORTS[list];
+  return (opts.find((o) => o.value === value) ?? opts[0]).sql;
+}
+
 export async function listAccountsUI(p: ListParams) {
   const args: unknown[] = [];
   const a = (v: unknown) => (args.push(v), `$${args.length}`);
@@ -84,7 +121,7 @@ export async function listAccountsUI(p: ListParams) {
     p.source ? `source = ${a(p.source)}` : false,
     p.health === 'at_risk' ? 'health_score < 40' : p.health === 'attention' ? 'health_score between 40 and 69' : p.health === 'healthy' ? 'health_score >= 70' : false,
   ]);
-  const sort = p.sort === 'arr' ? 'arr desc nulls last' : p.sort === 'health' ? 'health_score asc nulls last' : p.sort === 'renewal' ? 'renewal_date asc nulls last' : 'updated_at desc';
+  const sort = sortSql('accounts', p.sort);
   const page = Math.max(1, Number(p.page) || 1);
   const countArgs = [...args];
   const [rows, count] = await Promise.all([
@@ -115,7 +152,7 @@ export async function getAccountUI(ref: string) {
   const [acc, contacts, tickets, csm] = await Promise.all([
     Promise.resolve({ rows: [found] }),
     query('select * from contacts where account_id = $1 order by is_primary desc, last_name nulls last limit 100', [id]),
-    query('select * from tickets where account_id = $1 order by coalesce(opened_at, created_at) desc limit 100', [id]),
+    query('select * from tickets where account_id = $1 order by updated_at desc limit 100', [id]),
     query('select u.* from users u join accounts a on lower(a.csm_email) = lower(u.email) where a.id = $1', [id]),
   ]);
   if (!acc.rows[0]) return null;
@@ -128,7 +165,7 @@ export async function getContactUI(ref: string) {
   const [account, tickets] = await Promise.all([
     contact.account_id ? query('select id, name, domain, stage, source from accounts where id = $1', [contact.account_id]) : Promise.resolve({ rows: [] as Row[] }),
     query(
-      'select * from tickets where contact_id = $1 or (contact_id is null and lower(requester_email) = lower($2)) order by coalesce(opened_at, created_at) desc limit 100',
+      'select * from tickets where contact_id = $1 or (contact_id is null and lower(requester_email) = lower($2)) order by updated_at desc limit 100',
       [contact.id, contact.email ?? ''],
     ),
   ]);
@@ -158,7 +195,7 @@ export async function listContactsUI(p: ListParams) {
   const countArgs = [...args];
   const from = 'from contacts c left join accounts a on a.id = c.account_id';
   const [rows, count] = await Promise.all([
-    query(`select c.*, a.name as account_name ${from} ${w} order by c.updated_at desc, c.id limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`, args),
+    query(`select c.*, a.name as account_name ${from} ${w} order by ${sortSql('contacts', p.sort)}, c.id limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`, args),
     query<{ total: number }>(`select count(*) as total ${from} ${w}`, countArgs),
   ]);
   return { rows: rows.rows, total: count.rows[0].total, page };
@@ -178,7 +215,7 @@ export async function listTicketsUI(p: ListParams) {
   const from = 'from tickets t left join accounts a on a.id = t.account_id';
   const [rows, count] = await Promise.all([
     query(
-      `select t.*, a.name as account_name, (select u.name from users u where lower(u.email) = lower(t.assignee_email) limit 1) as assignee_name ${from} ${w} order by coalesce(t.opened_at, t.created_at) desc, t.id limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`,
+      `select t.*, a.name as account_name, (select u.name from users u where lower(u.email) = lower(t.assignee_email) limit 1) as assignee_name ${from} ${w} order by ${sortSql('tickets', p.sort)}, t.id limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`,
       args,
     ),
     query<{ total: number }>(`select count(*) as total ${from} ${w}`, countArgs),

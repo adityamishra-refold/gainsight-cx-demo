@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { PAGE_SIZE, distinctSources, listContactsUI } from '@/lib/queries';
+import { PAGE_SIZE, SORTS, distinctSources, listContactsUI } from '@/lib/queries';
 import { ago, humanize, personName } from '@/lib/format';
 import { Card, Empty, FilterBar, PageHeader, Pagination, Pill, SearchInput, Select, Skeleton, SourcePill, Table, sourceLabel } from '@/components/ui';
 
@@ -35,6 +35,7 @@ async function ContactsTable({ searchParams }: { searchParams: Promise<SP> }) {
           options={['champion', 'decision_maker', 'executive_sponsor', 'end_user', 'billing'].map((r) => ({ value: r, label: humanize(r) }))}
         />
         <Select name="source" defaultValue={sp.source} placeholder="Any source" options={sources.map((s) => ({ value: s, label: sourceLabel(s) }))} />
+        <Select name="sort" defaultValue={sp.sort} placeholder={`Sort: ${SORTS.contacts[0].label}`} options={SORTS.contacts.slice(1).map((o) => ({ value: o.value, label: `Sort: ${o.label}` }))} />
       </FilterBar>
       <Table head={['Name', 'Customer', 'Title', 'Role', 'Persona', 'Engagement', 'Source', 'Updated']} empty={rows.length === 0 && <Empty title="No people match" />}>
         {rows.map((c) => (

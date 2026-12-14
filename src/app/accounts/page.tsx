@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { PAGE_SIZE, distinctSources, listAccountsUI } from '@/lib/queries';
+import { PAGE_SIZE, SORTS, distinctSources, listAccountsUI } from '@/lib/queries';
 import { STAGES } from '@/lib/models';
 import { date, humanize, money, num } from '@/lib/format';
 import { Card, Empty, FilterBar, HealthBadge, PageHeader, Pagination, SearchInput, Select, Skeleton, SourcePill, StatusPill, Table, sourceLabel } from '@/components/ui';
@@ -34,7 +34,7 @@ async function AccountsTable({ searchParams }: { searchParams: Promise<SP> }) {
         <Select name="stage" defaultValue={sp.stage} placeholder="Any stage" options={STAGES.map((s) => ({ value: s, label: humanize(s) }))} />
         <Select name="tier" defaultValue={sp.tier} placeholder="Any tier" options={['enterprise', 'mid_market', 'smb'].map((s) => ({ value: s, label: humanize(s) }))} />
         <Select name="source" defaultValue={sp.source} placeholder="Any source" options={sources.map((s) => ({ value: s, label: sourceLabel(s) }))} />
-        <Select name="sort" defaultValue={sp.sort} placeholder="Recently updated" options={[{ value: 'arr', label: 'Highest ARR' }, { value: 'health', label: 'Lowest health' }, { value: 'renewal', label: 'Soonest renewal' }]} />
+        <Select name="sort" defaultValue={sp.sort} placeholder={`Sort: ${SORTS.accounts[0].label}`} options={SORTS.accounts.slice(1).map((o) => ({ value: o.value, label: `Sort: ${o.label}` }))} />
       </FilterBar>
       <Table
         head={['Customer', 'Health', 'ARR', 'Stage', 'Tier', 'CSM', 'Renewal', 'Source']}

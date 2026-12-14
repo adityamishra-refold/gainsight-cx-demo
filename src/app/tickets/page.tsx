@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { PAGE_SIZE, distinctSources, listTicketsUI } from '@/lib/queries';
+import { PAGE_SIZE, SORTS, distinctSources, listTicketsUI } from '@/lib/queries';
 import { PRIORITIES, TICKET_STATUSES } from '@/lib/models';
 import { ago, humanize } from '@/lib/format';
 import { Card, Empty, FilterBar, PageHeader, Pagination, Pill, SearchInput, Select, Skeleton, SourcePill, StatusPill, Table, sourceLabel } from '@/components/ui';
@@ -37,9 +37,10 @@ async function TicketsTable({ searchParams }: { searchParams: Promise<SP> }) {
         />
         <Select name="priority" defaultValue={sp.priority} placeholder="Any priority" options={PRIORITIES.map((s) => ({ value: s, label: humanize(s) }))} />
         <Select name="source" defaultValue={sp.source} placeholder="Any source" options={sources.map((s) => ({ value: s, label: sourceLabel(s) }))} />
+        <Select name="sort" defaultValue={sp.sort} placeholder={`Sort: ${SORTS.tickets[0].label}`} options={SORTS.tickets.slice(1).map((o) => ({ value: o.value, label: `Sort: ${o.label}` }))} />
       </FilterBar>
       <Table
-        head={['Ticket', 'Customer', 'Status', 'Priority', 'Requester', 'Assignee', 'Product area', 'Source', 'Opened']}
+        head={['Ticket', 'Customer', 'Status', 'Priority', 'Requester', 'Assignee', 'Product area', 'Source', 'Updated']}
         empty={rows.length === 0 && <Empty title="No tickets match">Connect Zendesk on the Integrations page to start syncing tickets.</Empty>}
       >
         {rows.map((t) => (
@@ -74,7 +75,7 @@ async function TicketsTable({ searchParams }: { searchParams: Promise<SP> }) {
             <td>
               <SourcePill source={t.source} />
             </td>
-            <td className="whitespace-nowrap text-muted">{ago(t.opened_at ?? t.created_at)}</td>
+            <td className="whitespace-nowrap text-muted">{ago(t.updated_at ?? t.created_at)}</td>
           </tr>
         ))}
       </Table>
