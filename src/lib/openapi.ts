@@ -239,7 +239,7 @@ export function buildOpenApi(baseUrl: string) {
     },
     servers: [{ url: baseUrl }],
     security: [{ ApiKeyAuth: [] }],
-    tags: models.map((m) => ({ name: m.label, description: m.description })).concat([{ name: 'Meta', description: 'Connection test' }]),
+    tags: models.map((m) => ({ name: m.label, description: m.description })).concat([{ name: 'Meta', description: 'Connection test and metadata' }]),
     paths: {
       '/api/v1/me': {
         get: {
@@ -250,12 +250,71 @@ export function buildOpenApi(baseUrl: string) {
           responses: { '200': { description: 'OK' }, '401': errorResponse('Missing or invalid API key') },
         },
       },
+      '/api/v1/metadata': {
+        get: {
+          tags: ['Meta'],
+          operationId: 'getMetadata',
+          summary: 'Describe every object and field',
+          description:
+            'Objects with their endpoints, upsert key, filters and every field (standard, custom `_c` and read-only) with type, label, required, enum, min/max and references.',
+          responses: { '200': { description: 'Metadata', content: { 'application/json': { schema: { $ref: '#/components/schemas/Metadata' } } } }, '401': errorResponse('Missing or invalid API key') },
+        },
+      },
+      '/api/v1/metadata/{object}': {
+        get: {
+          tags: ['Meta'],
+          operationId: 'getObjectMetadata',
+          summary: 'Describe one object and its fields',
+          parameters: [{ name: 'object', in: 'path', required: true, schema: { type: 'string', enum: models.map((m) => m.name) } }],
+          responses: {
+            '200': { description: 'Object metadata', content: { 'application/json': { schema: { $ref: '#/components/schemas/ObjectMetadata' } } } },
+            '401': errorResponse('Missing or invalid API key'),
+            '404': errorResponse('Unknown object'),
+          },
+        },
+      },
       ...Object.assign({}, ...models.map(paths)),
     },
     components: {
       securitySchemes: { ApiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' } },
       schemas: {
         ...Object.assign({}, ...models.map(objectSchemas)),
+        FieldMetadata: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            label: { type: 'string' },
+            type: { type: 'string', enum: ['string', 'text', 'integer', 'number', 'boolean', 'date', 'datetime', 'string[]', 'uuid'] },
+            custom: { type: 'boolean' },
+            required: { type: 'boolean' },
+            read_only: { type: 'boolean' },
+            description: { type: 'string' },
+            enum: { type: 'array', items: { type: 'string' } },
+            min: { type: 'number' },
+            max: { type: 'number' },
+            reference: { type: 'object', properties: { object: { type: 'string' }, via: { type: 'string', enum: ['id', 'external_id'] } } },
+            example: {},
+          },
+        },
+        ObjectMetadata: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            singular: { type: 'string' },
+            label: { type: 'string' },
+            description: { type: 'string' },
+            upsert_key: { type: 'string', nullable: true },
+            endpoints: { type: 'object', additionalProperties: { type: 'string' } },
+            filters: { type: 'array', items: { type: 'string' } },
+            searchable_fields: { type: 'array', items: { type: 'string' } },
+            custom_fields: { type: 'array', items: { type: 'string' } },
+            fields: { type: 'array', items: { $ref: '#/components/schemas/FieldMetadata' } },
+          },
+        },
+        Metadata: {
+          type: 'object',
+          properties: { api_version: { type: 'string' }, objects: { type: 'array', items: { $ref: '#/components/schemas/ObjectMetadata' } } },
+        },
         Error: {
           type: 'object',
           properties: {
