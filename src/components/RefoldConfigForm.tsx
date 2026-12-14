@@ -10,11 +10,24 @@ type MapRow = { lhs: string; rhs: string };
 const isMap = (f: ProjectConfigField) => f.field_type === 'map_v2' || f.field_type === 'map';
 const isSelect = (f: ProjectConfigField) => f.field_type === 'select' || f.field_type === 'options';
 
+/**
+ * map_v2 values: the Refold portal stores them as {"<source field>": "<target field>"}.
+ * Older values may be an array of {lhs, rhs}, or keyed objects {"subject": {lhs, rhs}}.
+ */
 function asRows(v: unknown): MapRow[] {
-  if (Array.isArray(v)) return v.filter((r) => r && typeof r === 'object').map((r) => ({ lhs: String((r as MapRow).lhs ?? ''), rhs: String((r as MapRow).rhs ?? '') }));
-  // Refold may also store a map as {lhs: rhs}.
-  if (v && typeof v === 'object') return Object.entries(v as Record<string, unknown>).map(([lhs, rhs]) => ({ lhs, rhs: String(rhs ?? '') }));
-  return [];
+  const entries: [string, unknown][] = Array.isArray(v) ? v.map((r, i) => [String(i), r]) : v && typeof v === 'object' ? Object.entries(v as Record<string, unknown>) : [];
+  return entries.map(([k, r]) =>
+    r && typeof r === 'object'
+      ? { lhs: String((r as MapRow).lhs ?? (Array.isArray(v) ? '' : k)), rhs: String((r as MapRow).rhs ?? '') }
+      : { lhs: k, rhs: String(r ?? '') },
+  );
+}
+
+/** Rows → the portal's form, {source: target}. One row per source field. */
+function toMapValue(rows: MapRow[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of rows) if (r.lhs && r.rhs) out[r.lhs] = r.rhs;
+  return out;
 }
 
 function initialValue(f: ProjectConfigField): unknown {
@@ -22,6 +35,8 @@ function initialValue(f: ProjectConfigField): unknown {
   if (isSelect(f) && f.multiple) return Array.isArray(f.value) ? f.value.map(String) : [];
   return f.value ?? '';
 }
+
+const hasDupSource = (rows: MapRow[]) => rows.some((r, i) => r.lhs && rows.findIndex((x) => x.lhs === r.lhs) !== i);
 
 const label = (opts: ConfigOption[] | undefined, value: string) => opts?.find((o) => o.value === value)?.name ?? value;
 
@@ -40,6 +55,7 @@ export function RefoldConfigForm({ app, fields, errors }: { app: 'zendesk' | 'hu
     setMessage(null);
     setValues((s) => ({ ...s, [id]: v }));
   };
+  const dupSources = visible.filter((f) => isMap(f) && hasDupSource(values[f.id] as MapRow[]));
   const missing = visible.filter((f) => f.required && (values[f.id] === '' || values[f.id] == null || (Array.isArray(values[f.id]) && !(values[f.id] as unknown[]).length)));
 
   const save = () =>
@@ -47,7 +63,7 @@ export function RefoldConfigForm({ app, fields, errors }: { app: 'zendesk' | 'hu
       const changes = Object.fromEntries(
         visible.map((f) => {
           const v = values[f.id];
-          if (isMap(f)) return [f.id, (v as MapRow[]).filter((r) => r.lhs && r.rhs)];
+          if (isMap(f)) return [f.id, toMapValue(v as MapRow[])];
           return [f.id, v === '' ? null : v];
         }),
       );
@@ -87,6 +103,7 @@ export function RefoldConfigForm({ app, fields, errors }: { app: 'zendesk' | 'hu
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         {missing.length > 0 && <span className="text-xs text-bad">Required: {missing.map((f) => f.name).join(', ')}</span>}
+        {dupSources.length > 0 && <span className="text-xs text-bad">Each source field can be mapped once: fix {dupSources.map((f) => f.name).join(', ')}.</span>}
         {message && <span className={cx('text-sm', message.ok ? 'text-good' : 'text-bad')}>{message.text}</span>}
         {dirty && (
           <button type="button" onClick={() => setValues(initial)} disabled={pending} className="rounded-md px-3 py-2 text-sm font-medium text-muted hover:text-ink">
@@ -96,7 +113,7 @@ export function RefoldConfigForm({ app, fields, errors }: { app: 'zendesk' | 'hu
         <button
           type="button"
           onClick={save}
-          disabled={pending || !dirty || missing.length > 0}
+          disabled={pending || !dirty || missing.length > 0 || dupSources.length > 0}
           className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-ink/90 disabled:opacity-40"
         >
           {pending ? 'Saving…' : 'Save configuration'}
@@ -179,6 +196,7 @@ function MapEditor({ f, rows, onChange, error }: { f: ProjectConfigField; rows: 
   const rhs = f.mapping?.rhs;
   const update = (i: number, patch: Partial<MapRow>) => onChange(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   const dupTargets = new Set(rows.map((r) => r.rhs).filter((v, i, a) => v && a.indexOf(v) !== i));
+  const dupSources = new Set(rows.map((r) => r.lhs).filter((v, i, a) => v && a.indexOf(v) !== i));
 
   return (
     <div>
@@ -204,6 +222,7 @@ function MapEditor({ f, rows, onChange, error }: { f: ProjectConfigField; rows: 
               <tr key={i}>
                 <td className="px-3 py-1.5">
                   <SidePicker side={lhs} value={r.lhs} onChange={(v) => update(i, { lhs: v })} placeholder="Choose a field…" />
+                  {dupSources.has(r.lhs) && <div className="mt-1 text-[11px] text-bad">{label(lhs?.options, r.lhs)} is already mapped above.</div>}
                 </td>
                 <td className="text-center text-slate-400">→</td>
                 <td className="px-3 py-1.5">
