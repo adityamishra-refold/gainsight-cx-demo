@@ -2,9 +2,7 @@
 
 import { refresh } from 'next/cache';
 import { query } from '@/lib/db';
-import { zendeskConfig, ZENDESK_STATUSES, type ZendeskConfig } from '@/lib/integrations';
-import { MODELS } from '@/lib/models';
-import { LINKED_ACCOUNT_ID, createConnectUrl, executeWorkflow, refoldConfigured } from '@/lib/refold';
+import { HUBSPOT_SLUG, LINKED_ACCOUNT_ID, PROJECT_IDS, ZENDESK_SLUG, createConnectUrl, executeWorkflow, refoldConfigured, saveProjectConfig, setProjectWorkflow, type ProjectKey } from '@/lib/refold';
 
 async function log(kind: string, title: string, detail?: unknown) {
   await query('insert into activity_log (kind, title, detail) values ($1, $2, $3)', [kind, title, detail ? JSON.stringify(detail) : null]);
@@ -79,18 +77,46 @@ export async function triggerHubspotEnrich(): Promise<EnrichResult> {
 }
 
 /** Mints a single-use Refold Connect Portal link (valid 5 minutes) for the Gainsight_CX linked account. */
-export async function createZendeskConnectUrl(): Promise<{ url?: string; error?: string }> {
+export async function createConnectPortalUrl(app: 'zendesk' | 'hubspot'): Promise<{ url?: string; error?: string }> {
+  const slug = app === 'zendesk' ? ZENDESK_SLUG : HUBSPOT_SLUG;
   if (!refoldConfigured()) {
-    if (process.env.ZENDESK_CONNECT_URL) return { url: process.env.ZENDESK_CONNECT_URL };
+    if (app === 'zendesk' && process.env.ZENDESK_CONNECT_URL) return { url: process.env.ZENDESK_CONNECT_URL };
     return { error: 'Refold is not configured: set REFOLD_API_KEY.' };
   }
   try {
-    const url = await createConnectUrl({ app: 'gainsight_cx', requested_integration: 'zendesk' });
-    await log('zendesk', 'Opened the Refold connect portal');
+    const url = await createConnectUrl({ app: 'gainsight_cx', requested_integration: slug }, slug);
+    await log(app, `Opened the Refold connect portal for ${app === 'zendesk' ? 'Zendesk' : 'HubSpot'}`);
     return { url };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** Connect Portal link that opens straight on the integration's Refold project config. */
+export async function createProjectPortalUrl(app: ProjectKey): Promise<{ url?: string; error?: string }> {
+  const projectId = PROJECT_IDS[app];
+  if (!refoldConfigured() || !projectId) return { error: `Set REFOLD_API_KEY and REFOLD_${app.toUpperCase()}_PROJECT_ID first.` };
+  try {
+    const url = await createConnectUrl({ app: 'gainsight_cx' }, undefined, { project: projectId });
+    await log(app, `Opened the ${app === 'zendesk' ? 'Zendesk' : 'HubSpot'} project config on Refold`);
+    return { url };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Records the connection state the Refold SDK reported for an app (getApp(slug)). */
+export async function recordConnection(slug: 'hubspot' | 'zendesk', connected: boolean) {
+  if (slug === 'zendesk') return syncZendeskConnection(connected);
+  const { rowCount } = await query(
+    `insert into integrations (slug, status, connected_at, updated_at) values ($1, $2, case when $2 = 'connected' then now() end, now())
+     on conflict (slug) do update set status = excluded.status,
+       connected_at = case when excluded.status = 'connected' and integrations.status <> 'connected' then now() else integrations.connected_at end,
+       updated_at = now()
+     where integrations.status is distinct from excluded.status`,
+    [slug, connected ? 'connected' : 'disconnected'],
+  );
+  if (rowCount) await log(slug, `${slug === 'hubspot' ? 'HubSpot' : slug} ${connected ? 'connected' : 'disconnected'} in Refold`);
 }
 
 /** Records the connection state the Refold SDK reported (getApp(slug)). */
@@ -123,25 +149,36 @@ export async function setZendeskSync(active: boolean) {
   refresh();
 }
 
-export async function saveZendeskSync(input: ZendeskConfig, activate: boolean): Promise<{ ok: boolean; message?: string }> {
-  const ticketFields = new Set(MODELS.tickets.fields.filter((f) => !f.readOnly).map((f) => f.name));
-  const statuses = (input.statuses ?? []).filter((s) => (ZENDESK_STATUSES as readonly string[]).includes(s));
-  if (!statuses.length) return { ok: false, message: 'Pick at least one ticket status to sync.' };
-  const mappings = (input.mappings ?? []).filter((m) => ticketFields.has(m.target));
-  const config = zendeskConfig({
-    statuses,
-    min_priority: ['low', 'normal', 'high', 'urgent'].includes(input.min_priority) ? input.min_priority : 'low',
-    link_by: input.link_by === 'email_domain' ? 'email_domain' : 'requester_email',
-    sync_since: /^\d{4}-\d{2}-\d{2}$/.test(input.sync_since ?? '') ? input.sync_since : null,
-    mappings,
-  });
-  await query(
-    `update integrations set config = $1, sync_active = sync_active or $2,
-       activated_at = case when $2 and not sync_active then now() else activated_at end, updated_at = now()
-     where slug = 'zendesk'`,
-    [JSON.stringify(config), activate],
-  );
-  await log('zendesk', activate ? 'Zendesk ticket sync activated' : 'Zendesk sync settings saved', { statuses, min_priority: config.min_priority });
-  refresh();
-  return { ok: true };
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Saves the integration's settings to its Refold project config (the single source of truth). */
+export async function saveIntegrationConfig(app: ProjectKey, changes: Record<string, unknown>): Promise<{ ok: boolean; message: string }> {
+  const projectId = PROJECT_IDS[app];
+  if (!refoldConfigured() || !projectId) return { ok: false, message: `Set REFOLD_API_KEY and REFOLD_${app.toUpperCase()}_PROJECT_ID to save settings to Refold.` };
+  try {
+    const saved = await saveProjectConfig(projectId, changes);
+    const errors = saved.field_errors ?? [];
+    await log(app, `${app === 'zendesk' ? 'Zendesk' : 'HubSpot'} settings saved to Refold`);
+    refresh();
+    if (errors.length) return { ok: false, message: `Saved, but Refold flagged: ${errors.map((e) => `${e.name}: ${e.error?.message}`).join('; ')}` };
+    return { ok: true, message: 'Configuration saved.' };
+  } catch (e) {
+    return { ok: false, message: errText(e) };
+  }
+}
+
+/** Activates or pauses the Zendesk ticket-sync workflow for Gainsight_CX in Refold, then records it. */
+export async function setZendeskActive(active: boolean): Promise<{ ok: boolean; message: string }> {
+  const projectId = PROJECT_IDS.zendesk;
+  const workflowId = process.env.REFOLD_ZENDESK_WORKFLOW_ID;
+  if (!refoldConfigured() || !projectId) return { ok: false, message: 'Refold is not configured for the Zendesk project.' };
+  if (!workflowId) return { ok: false, message: 'The Zendesk sync workflow is not published yet (REFOLD_ZENDESK_WORKFLOW_ID is empty).' };
+  try {
+    await setProjectWorkflow(projectId, workflowId, active);
+    await setZendeskSync(active);
+    return { ok: true, message: active ? 'Sync activated. Tickets arrive every minute.' : 'Sync paused.' };
+  } catch (e) {
+    return { ok: false, message: errText(e) };
+  }
 }

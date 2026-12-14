@@ -41,7 +41,9 @@ async function ContactsTable({ searchParams }: { searchParams: Promise<SP> }) {
           <tr key={String(c.id)} className="hover:bg-canvas/70">
             <td className="max-w-[260px]">
               <div className="flex items-center gap-2 font-medium">
-                <span className="truncate">{personName(c.first_name, c.last_name, c.email)}</span>
+                <Link href={`/contacts/${c.id}`} className="truncate text-ink hover:text-brand">
+                  {personName(c.first_name, c.last_name, c.email)}
+                </Link>
                 {c.is_primary ? <Pill tone="blue">Primary</Pill> : null}
               </div>
               <div className="truncate text-xs text-muted">{String(c.email ?? '—')}</div>

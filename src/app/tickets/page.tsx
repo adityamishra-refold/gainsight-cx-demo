@@ -45,7 +45,9 @@ async function TicketsTable({ searchParams }: { searchParams: Promise<SP> }) {
         {rows.map((t) => (
           <tr key={String(t.id)} className="hover:bg-canvas/70">
             <td className="max-w-[320px]">
-              <div className="truncate font-medium">{String(t.subject)}</div>
+              <Link href={`/tickets/${t.id}`} className="block truncate font-medium text-ink hover:text-brand">
+                {String(t.subject)}
+              </Link>
               <div className="flex items-center gap-2 text-[11px] text-muted">
                 {t.external_id ? <span className="font-mono">#{String(t.external_id)}</span> : null}
                 {t.sla_breached_c ? <Pill tone="red">SLA breached</Pill> : null}

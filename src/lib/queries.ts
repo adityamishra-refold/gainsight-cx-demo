@@ -94,16 +94,56 @@ export async function listAccountsUI(p: ListParams) {
   return { rows: rows.rows, total: count.rows[0].total, page };
 }
 
-export async function getAccountUI(id: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Finds a record by its Gainsight CX id or, failing that, by external_id (e.g. ZD-123 or a HubSpot id). */
+async function findRecord(table: 'accounts' | 'contacts' | 'tickets', ref: string): Promise<Row | null> {
+  const key = decodeURIComponent(ref).trim();
+  if (!key) return null;
+  if (UUID.test(key)) {
+    const { rows } = await query(`select * from ${table} where id = $1`, [key]);
+    if (rows[0]) return rows[0];
+  }
+  const { rows } = await query(`select * from ${table} where external_id = $1`, [key]);
+  return rows[0] ?? null;
+}
+
+export async function getAccountUI(ref: string) {
+  const found = await findRecord('accounts', ref);
+  if (!found) return null;
+  const id = String(found.id);
   const [acc, contacts, tickets, csm] = await Promise.all([
-    query('select * from accounts where id = $1', [id]),
+    Promise.resolve({ rows: [found] }),
     query('select * from contacts where account_id = $1 order by is_primary desc, last_name nulls last limit 100', [id]),
     query('select * from tickets where account_id = $1 order by coalesce(opened_at, created_at) desc limit 100', [id]),
     query('select u.* from users u join accounts a on lower(a.csm_email) = lower(u.email) where a.id = $1', [id]),
   ]);
   if (!acc.rows[0]) return null;
   return { account: acc.rows[0], contacts: contacts.rows, tickets: tickets.rows, csm: csm.rows[0] as Row | undefined };
+}
+
+export async function getContactUI(ref: string) {
+  const contact = await findRecord('contacts', ref);
+  if (!contact) return null;
+  const [account, tickets] = await Promise.all([
+    contact.account_id ? query('select id, name, domain, stage, source from accounts where id = $1', [contact.account_id]) : Promise.resolve({ rows: [] as Row[] }),
+    query(
+      'select * from tickets where contact_id = $1 or (contact_id is null and lower(requester_email) = lower($2)) order by coalesce(opened_at, created_at) desc limit 100',
+      [contact.id, contact.email ?? ''],
+    ),
+  ]);
+  return { contact, account: account.rows[0] as Row | undefined, tickets: tickets.rows };
+}
+
+export async function getTicketUI(ref: string) {
+  const ticket = await findRecord('tickets', ref);
+  if (!ticket) return null;
+  const [account, contact, assignee] = await Promise.all([
+    ticket.account_id ? query('select id, name, domain, stage, source from accounts where id = $1', [ticket.account_id]) : Promise.resolve({ rows: [] as Row[] }),
+    ticket.contact_id ? query('select id, first_name, last_name, email, title from contacts where id = $1', [ticket.contact_id]) : Promise.resolve({ rows: [] as Row[] }),
+    ticket.assignee_email ? query('select name, email from users where lower(email) = lower($1)', [ticket.assignee_email]) : Promise.resolve({ rows: [] as Row[] }),
+  ]);
+  return { ticket, account: account.rows[0] as Row | undefined, contact: contact.rows[0] as Row | undefined, assignee: assignee.rows[0] as Row | undefined };
 }
 
 export async function listContactsUI(p: ListParams) {

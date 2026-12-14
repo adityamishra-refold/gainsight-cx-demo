@@ -88,7 +88,7 @@ for (const t of tickets) {
 
 await client.query(
   `insert into integrations (slug, status, sync_active, config) values
-     ('hubspot', 'connected', false, '{}'),
+     ('hubspot', 'disconnected', false, '{}'),
      ('zendesk', 'disconnected', false, '{}')`,
 );
 await client.query(`insert into activity_log (kind, title) values ('system', 'Demo data reset to sample records')`);

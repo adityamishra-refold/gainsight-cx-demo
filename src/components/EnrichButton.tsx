@@ -5,7 +5,7 @@ import { useState, useTransition } from 'react';
 import { triggerHubspotEnrich, type EnrichResult } from '@/app/actions';
 import { Modal } from './Modal';
 
-export function EnrichButton() {
+export function EnrichButton({ disabled = false }: { disabled?: boolean }) {
   const [pending, start] = useTransition();
   const [result, setResult] = useState<EnrichResult | null>(null);
 
@@ -13,8 +13,8 @@ export function EnrichButton() {
     <>
       <button
         onClick={() => start(async () => setResult(await triggerHubspotEnrich()))}
-        disabled={pending}
-        className="inline-flex items-center gap-2 rounded-lg bg-[#ff7a59] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#f2683f] disabled:opacity-60"
+        disabled={pending || disabled}
+        className="inline-flex items-center gap-2 rounded-lg bg-[#ff7a59] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#f2683f] disabled:cursor-not-allowed disabled:opacity-50"
       >
         <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" />

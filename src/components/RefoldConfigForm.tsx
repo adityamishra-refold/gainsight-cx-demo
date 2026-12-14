@@ -1,0 +1,246 @@
+'use client';
+
+import { useMemo, useState, useTransition } from 'react';
+import { saveIntegrationConfig } from '@/app/actions';
+import type { ConfigOption, ProjectConfigField } from '@/lib/refold';
+import { cx } from './ui';
+
+type MapRow = { lhs: string; rhs: string };
+
+const isMap = (f: ProjectConfigField) => f.field_type === 'map_v2' || f.field_type === 'map';
+const isSelect = (f: ProjectConfigField) => f.field_type === 'select' || f.field_type === 'options';
+
+function asRows(v: unknown): MapRow[] {
+  if (Array.isArray(v)) return v.filter((r) => r && typeof r === 'object').map((r) => ({ lhs: String((r as MapRow).lhs ?? ''), rhs: String((r as MapRow).rhs ?? '') }));
+  // Refold may also store a map as {lhs: rhs}.
+  if (v && typeof v === 'object') return Object.entries(v as Record<string, unknown>).map(([lhs, rhs]) => ({ lhs, rhs: String(rhs ?? '') }));
+  return [];
+}
+
+function initialValue(f: ProjectConfigField): unknown {
+  if (isMap(f)) return asRows(f.value);
+  if (isSelect(f) && f.multiple) return Array.isArray(f.value) ? f.value.map(String) : [];
+  return f.value ?? '';
+}
+
+const label = (opts: ConfigOption[] | undefined, value: string) => opts?.find((o) => o.value === value)?.name ?? value;
+
+/**
+ * Renders a Refold project config (fields as Refold defines them, options from their data sources)
+ * and saves it back to Refold. Nothing here is stored in Gainsight CX.
+ */
+export function RefoldConfigForm({ app, fields, errors }: { app: 'zendesk' | 'hubspot'; fields: ProjectConfigField[]; errors?: { id: string; name: string; error: { message: string } }[] }) {
+  const visible = fields.filter((f) => !f.hidden);
+  const initial = useMemo(() => Object.fromEntries(visible.map((f) => [f.id, initialValue(f)])), [visible]);
+  const [values, setValues] = useState<Record<string, unknown>>(initial);
+  const [pending, start] = useTransition();
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const dirty = JSON.stringify(values) !== JSON.stringify(initial);
+  const set = (id: string, v: unknown) => {
+    setMessage(null);
+    setValues((s) => ({ ...s, [id]: v }));
+  };
+  const missing = visible.filter((f) => f.required && (values[f.id] === '' || values[f.id] == null || (Array.isArray(values[f.id]) && !(values[f.id] as unknown[]).length)));
+
+  const save = () =>
+    start(async () => {
+      const changes = Object.fromEntries(
+        visible.map((f) => {
+          const v = values[f.id];
+          if (isMap(f)) return [f.id, (v as MapRow[]).filter((r) => r.lhs && r.rhs)];
+          return [f.id, v === '' ? null : v];
+        }),
+      );
+      const r = await saveIntegrationConfig(app, changes);
+      setMessage({ ok: r.ok, text: r.message });
+    });
+
+  if (!visible.length) return <p className="text-sm text-muted">This Refold project has no settings yet.</p>;
+
+  const simple = visible.filter((f) => !isMap(f));
+  const maps = visible.filter(isMap);
+  const fieldErr = (id: string) => errors?.find((e) => e.id === id)?.error?.message;
+
+  return (
+    <div className="space-y-5">
+      {simple.length > 0 && (
+        <div className="grid grid-cols-1 gap-4 rounded-xl border border-line p-4 md:grid-cols-3">
+          {simple.map((f) => (
+            <div key={f.id} className={cx(isSelect(f) && f.multiple && 'md:col-span-1')}>
+              <label className="flex items-center gap-1 text-xs font-medium text-muted" htmlFor={`cfg-${f.id}`}>
+                {f.name}
+                {f.required && <span className="text-bad">*</span>}
+              </label>
+              <div className="mt-2">
+                <SimpleInput f={f} value={values[f.id]} onChange={(v) => set(f.id, v)} />
+              </div>
+              {f.help_text && <p className="mt-1.5 text-[11px] leading-snug text-muted">{f.help_text}</p>}
+              {fieldErr(f.id) && <p className="mt-1 text-[11px] text-bad">{fieldErr(f.id)}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {maps.map((f) => (
+        <MapEditor key={f.id} f={f} rows={values[f.id] as MapRow[]} onChange={(rows) => set(f.id, rows)} error={fieldErr(f.id)} />
+      ))}
+
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        {missing.length > 0 && <span className="text-xs text-bad">Required: {missing.map((f) => f.name).join(', ')}</span>}
+        {message && <span className={cx('text-sm', message.ok ? 'text-good' : 'text-bad')}>{message.text}</span>}
+        {dirty && (
+          <button type="button" onClick={() => setValues(initial)} disabled={pending} className="rounded-md px-3 py-2 text-sm font-medium text-muted hover:text-ink">
+            Discard
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={save}
+          disabled={pending || !dirty || missing.length > 0}
+          className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-ink/90 disabled:opacity-40"
+        >
+          {pending ? 'Saving…' : 'Save configuration'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SimpleInput({ f, value, onChange }: { f: ProjectConfigField; value: unknown; onChange: (v: unknown) => void }) {
+  const input = 'w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-sm';
+  if (isSelect(f) && f.multiple) {
+    const sel = (value as string[]) ?? [];
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        {(f.options ?? []).map((o) => {
+          const on = sel.includes(o.value);
+          return (
+            <button
+              key={o.value}
+              type="button"
+              onClick={() => onChange(on ? sel.filter((x) => x !== o.value) : [...sel, o.value])}
+              className={cx('rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', on ? 'bg-brand-soft text-brand ring-brand/30' : 'bg-white text-muted ring-line hover:text-ink')}
+            >
+              {o.name ?? o.value}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+  if (isSelect(f)) {
+    return (
+      <select id={`cfg-${f.id}`} value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} className={input}>
+        <option value="">{f.required ? 'Choose…' : 'Not set'}</option>
+        {(f.options ?? []).map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.name ?? o.value}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  if (f.field_type === 'boolean') {
+    return <input id={`cfg-${f.id}`} type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4" />;
+  }
+  const type = f.field_type === 'date' ? 'date' : f.field_type === 'number' ? 'number' : f.field_type === 'email' ? 'email' : f.field_type === 'url' ? 'url' : 'text';
+  return (
+    <input
+      id={`cfg-${f.id}`}
+      type={type}
+      value={String(value ?? '')}
+      placeholder={f.placeholder}
+      onChange={(e) => onChange(type === 'number' && e.target.value !== '' ? Number(e.target.value) : e.target.value)}
+      className={input}
+    />
+  );
+}
+
+function SidePicker({ side, value, onChange, placeholder }: { side?: { options?: ConfigOption[]; type?: string }; value: string; onChange: (v: string) => void; placeholder: string }) {
+  const opts = side?.options ?? [];
+  const cls = 'w-full rounded-md border border-line bg-white px-2 py-1.5 text-sm';
+  if (!opts.length) return <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={cls} />;
+  const known = !value || opts.some((o) => o.value === value);
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} className={cls}>
+      <option value="">{placeholder}</option>
+      {!known && <option value={value}>{value} (not in list)</option>}
+      {opts.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.name ?? o.value}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function MapEditor({ f, rows, onChange, error }: { f: ProjectConfigField; rows: MapRow[]; onChange: (r: MapRow[]) => void; error?: string }) {
+  const lhs = f.mapping?.lhs;
+  const rhs = f.mapping?.rhs;
+  const update = (i: number, patch: Partial<MapRow>) => onChange(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  const dupTargets = new Set(rows.map((r) => r.rhs).filter((v, i, a) => v && a.indexOf(v) !== i));
+
+  return (
+    <div>
+      <div className="mb-2 flex items-end justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold">{f.name}</div>
+          {f.help_text && <div className="text-xs text-muted">{f.help_text}</div>}
+        </div>
+        <span className="shrink-0 text-xs text-muted">{rows.filter((r) => r.lhs && r.rhs).length} mapped</span>
+      </div>
+      <div className="overflow-hidden rounded-xl border border-line">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-line bg-canvas/60 text-left text-[11px] uppercase tracking-wide text-muted">
+              <th className="px-4 py-2 font-semibold">{lhs?.name ?? 'Source'}</th>
+              <th className="w-8" />
+              <th className="px-4 py-2 font-semibold">{rhs?.name ?? 'Destination'}</th>
+              <th className="w-10" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {rows.map((r, i) => (
+              <tr key={i}>
+                <td className="px-3 py-1.5">
+                  <SidePicker side={lhs} value={r.lhs} onChange={(v) => update(i, { lhs: v })} placeholder="Choose a field…" />
+                </td>
+                <td className="text-center text-slate-400">→</td>
+                <td className="px-3 py-1.5">
+                  <SidePicker side={rhs} value={r.rhs} onChange={(v) => update(i, { rhs: v })} placeholder="Choose a field…" />
+                  {dupTargets.has(r.rhs) && <div className="mt-1 text-[11px] text-warn">{label(rhs?.options, r.rhs)} is mapped more than once.</div>}
+                </td>
+                <td className="pr-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => onChange(rows.filter((_, k) => k !== i))}
+                    aria-label="Remove mapping"
+                    title="Remove mapping"
+                    className="rounded-md p-1 text-muted hover:bg-bad-soft hover:text-bad"
+                  >
+                    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+                      <path d="M6 6l12 12M18 6L6 18" />
+                    </svg>
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={4} className="px-4 py-6 text-center text-sm text-muted">
+                  No fields mapped yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <div className="border-t border-line bg-canvas/40 px-4 py-2">
+          <button type="button" onClick={() => onChange([...rows, { lhs: '', rhs: '' }])} className="text-sm font-medium text-brand hover:underline">
+            + Add mapping
+          </button>
+        </div>
+      </div>
+      {error && <p className="mt-1 text-[11px] text-bad">{error}</p>}
+    </div>
+  );
+}

@@ -125,7 +125,9 @@ async function Account({ params }: { params: Promise<{ id: string }> }) {
             <tr key={String(c.id)}>
               <td>
                 <div className="flex items-center gap-2 font-medium">
-                  {personName(c.first_name, c.last_name, c.email)}
+                  <Link href={`/contacts/${c.id}`} className="hover:text-brand">
+                    {personName(c.first_name, c.last_name, c.email)}
+                  </Link>
                   {c.is_primary ? <Pill tone="blue">Primary</Pill> : null}
                 </div>
                 <div className="text-xs text-muted">{String(c.email ?? '—')}</div>
@@ -148,7 +150,9 @@ async function Account({ params }: { params: Promise<{ id: string }> }) {
           {tickets.map((t) => (
             <tr key={String(t.id)}>
               <td className="max-w-[340px]">
-                <div className="truncate font-medium">{String(t.subject)}</div>
+                <Link href={`/tickets/${t.id}`} className="block truncate font-medium hover:text-brand">
+                  {String(t.subject)}
+                </Link>
                 {t.external_id ? <div className="font-mono text-[11px] text-muted">#{String(t.external_id)}</div> : null}
               </td>
               <td>

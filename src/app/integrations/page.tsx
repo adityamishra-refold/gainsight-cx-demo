@@ -1,14 +1,14 @@
-import Link from 'next/link';
 import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { getIntegration, recentActivity, recentApiLog, sourceCounts } from '@/lib/queries';
-import { MARKETPLACE, zendeskConfig } from '@/lib/integrations';
-import { MODELS } from '@/lib/models';
-import { ZENDESK_SLUG, refoldConfigured } from '@/lib/refold';
+import { MARKETPLACE } from '@/lib/integrations';
+import { HUBSPOT_SLUG, ZENDESK_SLUG, refoldConfigured } from '@/lib/refold';
 import { ago, num } from '@/lib/format';
 import { Card, PageHeader, Pill, Skeleton } from '@/components/ui';
-import { EnrichButton } from '@/components/EnrichButton';
+import { HubspotControls } from '@/components/HubspotControls';
 import { ZendeskPanel } from '@/components/ZendeskPanel';
+import { ProjectSettings } from '@/components/ProjectSettings';
+import { ConfigureOnRefold } from '@/components/ConfigureOnRefold';
 
 export const metadata = { title: 'Integrations' };
 
@@ -49,7 +49,6 @@ async function Integrations() {
   ]);
   const zStatus = (zendesk?.status as 'connected' | 'disconnected') ?? 'disconnected';
   const zActive = Boolean(zendesk?.sync_active);
-  const ticketFields = MODELS.tickets.fields.filter((f) => !f.readOnly).map((f) => ({ name: f.name, label: f.label, custom: !!f.custom }));
   const hubspot = MARKETPLACE[0];
   const zd = MARKETPLACE[1];
 
@@ -65,7 +64,6 @@ async function Integrations() {
             </span>
           </span>
         }
-        action={<Pill tone="green">Connected</Pill>}
       >
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2">
@@ -73,12 +71,7 @@ async function Integrations() {
               Run a historical load of every HubSpot company and contact. Refold applies the approved field mapping (custom properties, date formats, owner lookups), loads
               accounts first and then contacts, linking each contact to its account.
             </p>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <EnrichButton />
-              <Link href="/accounts?source=hubspot" className="text-sm font-medium text-brand hover:underline">
-                View HubSpot customers
-              </Link>
-            </div>
+            <HubspotControls refoldEnabled={refoldConfigured()} slug={HUBSPOT_SLUG} />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-lg bg-canvas p-3">
@@ -100,6 +93,18 @@ async function Integrations() {
             </div>
           </div>
         </div>
+        <div className="mt-6 border-t border-line pt-5">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold">Load settings</div>
+              <div className="text-xs text-muted">Stored in the Refold project &quot;Gainsight CX - HubSpot&quot;</div>
+            </div>
+            <ConfigureOnRefold app="hubspot" />
+          </div>
+          <Suspense fallback={<Skeleton rows={6} />}>
+            <ProjectSettings app="hubspot" />
+          </Suspense>
+        </div>
       </Card>
 
       <Card
@@ -117,13 +122,16 @@ async function Integrations() {
         <ZendeskPanel
           status={zStatus}
           syncActive={zActive}
-          config={zendeskConfig(zendesk?.config)}
           refoldEnabled={refoldConfigured()}
           zendeskSlug={ZENDESK_SLUG}
-          workflowId={process.env.REFOLD_ZENDESK_WORKFLOW_ID || null}
+          workflowReady={!!process.env.REFOLD_ZENDESK_WORKFLOW_ID}
           connectedAgo={zendesk?.connected_at ? ago(zendesk.connected_at) : null}
           activatedAgo={zendesk?.activated_at ? ago(zendesk.activated_at) : null}
-          ticketFields={ticketFields}
+          settings={
+            <Suspense fallback={<Skeleton rows={6} />}>
+              <ProjectSettings app="zendesk" />
+            </Suspense>
+          }
         />
         {zStatus === 'connected' && (
           <div className="mt-6 border-t border-line pt-5">

@@ -5,6 +5,7 @@ import 'server-only';
 export const REFOLD_BASE_URL = (process.env.REFOLD_BASE_URL || 'https://app.refold.ai').replace(/\/$/, '');
 export const LINKED_ACCOUNT_ID = process.env.REFOLD_LINKED_ACCOUNT_ID || 'Gainsight_CX';
 export const ZENDESK_SLUG = process.env.REFOLD_ZENDESK_SLUG || 'zendesk';
+export const HUBSPOT_SLUG = process.env.REFOLD_HUBSPOT_SLUG || 'hubspot';
 
 export function refoldConfigured(): boolean {
   return Boolean(process.env.REFOLD_API_KEY);
@@ -64,7 +65,7 @@ export async function getSessionToken(): Promise<{ token: string; expires_in: nu
 }
 
 /** Single-use hosted Connect Portal link (expires 5 minutes after it is minted). */
-export async function createConnectUrl(properties: Record<string, unknown> = {}): Promise<string> {
+export async function createConnectUrl(properties: Record<string, unknown> = {}, slug?: string, params: Record<string, string> = {}): Promise<string> {
   const { token } = await getSessionToken();
   const body = (await refoldFetch(`/api/v2/public/connect-url?linked_account_id=${encodeURIComponent(LINKED_ACCOUNT_ID)}`, {
     method: 'POST',
@@ -72,7 +73,11 @@ export async function createConnectUrl(properties: Record<string, unknown> = {})
     body: JSON.stringify(properties),
   })) as { hosted_url?: string };
   if (!body?.hosted_url) throw new RefoldError(502, 'Refold did not return a hosted_url.', body);
-  return body.hosted_url;
+  // ?slug=<app> opens the portal on that app's connect screen; ?project=<id> on a project's config.
+  const url = new URL(body.hosted_url);
+  if (slug) url.searchParams.set('slug', slug);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  return url.toString();
 }
 
 /** Runs a published workflow for the Gainsight CX linked account. Returns the execution id. */
@@ -86,4 +91,74 @@ export async function executeWorkflow(workflowId: string, target: { projectId?: 
     body: JSON.stringify(payload),
   })) as { execution_id?: string };
   return body?.execution_id;
+}
+
+// ---------------------------------------------------------------------------
+// Integration projects (Gainsight CX - Zendesk, Gainsight CX - HubSpot).
+// Project config is read and written server-side with the org API key: Refold refuses
+// session tokens on the config update route.
+// ---------------------------------------------------------------------------
+
+export type ProjectKey = 'zendesk' | 'hubspot';
+
+export const PROJECT_IDS: Record<ProjectKey, string | undefined> = {
+  zendesk: process.env.REFOLD_ZENDESK_PROJECT_ID || undefined,
+  hubspot: process.env.REFOLD_HUBSPOT_PROJECT_ID || undefined,
+};
+
+export type ConfigOption = { name?: string; value: string };
+export type MapSide = { name?: string; type?: string; options?: ConfigOption[]; data_source?: string };
+export type ProjectConfigField = {
+  id: string;
+  name: string;
+  field_type: string;
+  required?: boolean;
+  hidden?: boolean;
+  multiple?: boolean;
+  help_text?: string;
+  placeholder?: string;
+  options?: ConfigOption[];
+  value?: unknown;
+  mapping?: { lhs?: MapSide; rhs?: MapSide };
+};
+export type ProjectConfig = {
+  project_id: string;
+  config_id: string;
+  fields: ProjectConfigField[];
+  workflows: { id: string; name?: string; enabled?: boolean }[];
+  field_errors?: { id: string; name: string; error: { message: string } }[];
+};
+
+function accountHeaders(extra: Record<string, string> = {}) {
+  return { linked_account_id: LINKED_ACCOUNT_ID, ...extra };
+}
+
+/** The linked account's config for a project, with field options (data sources included) resolved. */
+export async function getProjectConfig(projectId: string, opts: { withOptions?: boolean } = {}): Promise<ProjectConfig> {
+  const headers = accountHeaders(opts.withOptions === false ? { disable_field_options: 'true' } : {});
+  return (await refoldFetch(`/api/v2/workflow-service/public/projects/${encodeURIComponent(projectId)}/config`, { headers })) as ProjectConfig;
+}
+
+/**
+ * Saves project field values. Refold's PUT replaces all fields and workflows, so this merges
+ * the changes into the stored config first.
+ */
+export async function saveProjectConfig(projectId: string, changes: Record<string, unknown>): Promise<ProjectConfig> {
+  const current = await getProjectConfig(projectId, { withOptions: false });
+  const fields: Record<string, unknown> = Object.fromEntries(current.fields.map((f) => [f.id, f.value ?? null]));
+  for (const [id, v] of Object.entries(changes)) if (id in fields) fields[id] = v;
+  return (await refoldFetch('/api/v2/public/config', {
+    method: 'PUT',
+    headers: accountHeaders({ disable_field_options: 'true' }),
+    body: JSON.stringify({ project_id: projectId, config_id: current.config_id, fields, workflows: current.workflows ?? [] }),
+  })) as ProjectConfig;
+}
+
+/** Turns one project workflow on or off for the linked account (registers or removes its schedule). */
+export async function setProjectWorkflow(projectId: string, workflowId: string, enabled: boolean) {
+  const { config_id } = await getProjectConfig(projectId, { withOptions: false });
+  return refoldFetch(
+    `/api/v2/workflow-service/public/projects/${encodeURIComponent(projectId)}/config/${encodeURIComponent(config_id)}/workflows/${encodeURIComponent(workflowId)}`,
+    { method: 'PATCH', headers: accountHeaders(), body: JSON.stringify({ enabled }) },
+  );
 }

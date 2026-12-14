@@ -45,3 +45,19 @@ export function isAppConnected(app: { connected?: boolean; connected_accounts?: 
   if (app.connected_accounts?.length) return app.connected_accounts.some((a) => !a.status || String(a.status).toLowerCase() === 'active');
   return Boolean(app.connected);
 }
+
+/**
+ * Readable name for a connected account. Refold returns `identifier` as a string for some apps
+ * and as an object for others (HubSpot: { portalId, hub_domain, … }; Zendesk: { subdomain, … }).
+ */
+export function accountLabel(identifier: unknown): string | null {
+  if (identifier == null || identifier === '') return null;
+  if (typeof identifier !== 'object') return String(identifier);
+  const o = identifier as Record<string, unknown>;
+  const domain = o.hub_domain ?? o.subdomain ?? o.domain ?? o.email ?? o.name;
+  const id = o.portalId ?? o.account_id ?? o.id;
+  if (domain && id) return `${domain} (portal ${id})`;
+  if (domain) return String(domain);
+  if (id) return String(id);
+  return null;
+}

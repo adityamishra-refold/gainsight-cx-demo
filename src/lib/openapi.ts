@@ -42,6 +42,7 @@ function schemaFor(f: FieldDef): Record<string, unknown> {
   const desc = [f.label, f.custom ? '(custom field)' : '', f.description ?? ''].filter(Boolean).join(' ');
   if (desc) s.description = desc;
   if (f.readOnly) s.readOnly = true;
+  if (f.custom) s['x-custom-field'] = true;
   if (f.example !== undefined) s.example = f.example;
   if (!f.required && !f.readOnly) s.nullable = true;
   return s;
@@ -56,7 +57,7 @@ function objectSchemas(m: ObjectDef) {
   const props = Object.fromEntries(m.fields.map((f) => [f.name, schemaFor(f)]));
   const inputProps = Object.fromEntries(m.fields.filter((f) => !f.readOnly).map((f) => [f.name, schemaFor(f)]));
   return {
-    [name]: { type: 'object', description: m.description, properties: props },
+    [name]: { type: 'object', description: m.description, 'x-custom-fields': m.fields.filter((f) => f.custom).map((f) => f.name), properties: props },
     [`${name}Input`]: {
       type: 'object',
       required: m.fields.filter((f) => f.required).map((f) => f.name),
@@ -168,6 +169,46 @@ function paths(m: ObjectDef) {
         },
       },
       delete: { tags: tag, operationId: `delete${name}ByExternalId`, summary: `Delete a ${m.singular} by its source-system id`, responses: { '200': { description: 'Deleted' }, '404': errorResponse('Not found') } },
+    };
+    out[`/api/v1/${m.name}/fields`] = {
+      get: {
+        tags: tag,
+        operationId: `list${name}Fields`,
+        summary: `List the writable ${m.singular} fields (standard and custom)`,
+        description: 'Field catalogue for mapping UIs. `options` is a ready-made [{name, value}] list for a Refold data source.',
+        responses: {
+          '200': {
+            description: 'Fields',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    object: { type: 'string' },
+                    fields: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          name: { type: 'string' },
+                          label: { type: 'string' },
+                          type: { type: 'string' },
+                          custom: { type: 'boolean' },
+                          required: { type: 'boolean' },
+                          enum: { type: 'array', items: { type: 'string' } },
+                          description: { type: 'string' },
+                        },
+                      },
+                    },
+                    options: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, value: { type: 'string' } } } },
+                  },
+                },
+              },
+            },
+          },
+          '401': errorResponse('Missing or invalid API key'),
+        },
+      },
     };
     out[`/api/v1/${m.name}/bulk`] = {
       post: {

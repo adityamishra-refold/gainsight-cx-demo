@@ -1,41 +1,35 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
-import { connectZendesk, createZendeskConnectUrl, disconnectZendesk, saveZendeskSync, setZendeskSync, syncZendeskConnection } from '@/app/actions';
-import { ZENDESK_STATUSES, type FieldMapping, type ZendeskConfig } from '@/lib/integrations';
+import { useCallback, useEffect, useState, useTransition, type ReactNode } from 'react';
+import { connectZendesk, disconnectZendesk, setZendeskActive, syncZendeskConnection } from '@/app/actions';
 import { Modal } from './Modal';
 import { cx } from './ui';
-import { isAppConnected, useRefold } from './useRefold';
+import { accountLabel, isAppConnected, useRefold } from './useRefold';
+import { usePortalConnect } from './usePortalConnect';
+import { StopButton } from './StopButton';
+import { ConfigureOnRefold } from './ConfigureOnRefold';
 
 interface Props {
   status: 'connected' | 'disconnected';
   syncActive: boolean;
-  config: ZendeskConfig;
   /** REFOLD_API_KEY is set: connect through the Refold SDK and Connect Portal. */
   refoldEnabled: boolean;
   zendeskSlug: string;
-  /** Refold workflow to enable/disable for the Gainsight_CX linked account on activate/pause. */
-  workflowId: string | null;
+  /** The ticket-sync workflow is published in Refold (REFOLD_ZENDESK_WORKFLOW_ID is set). */
+  workflowReady: boolean;
   connectedAgo: string | null;
   activatedAgo: string | null;
-  ticketFields: { name: string; label: string; custom: boolean }[];
+  /** The Refold project settings form, rendered on the server (Suspense) and passed in. */
+  settings: ReactNode;
 }
 
-const STATUS_LABELS: Record<string, string> = { new: 'New', open: 'Open', pending: 'Pending', hold: 'On-hold', solved: 'Solved', closed: 'Closed' };
-const POLL_MS = 4000;
-const POLL_FOR_MS = 5 * 60_000;
-
-export function ZendeskPanel({ status, syncActive, config, refoldEnabled, zendeskSlug, workflowId, connectedAgo, activatedAgo, ticketFields }: Props) {
+export function ZendeskPanel({ status, syncActive, refoldEnabled, zendeskSlug, workflowReady, connectedAgo, activatedAgo, settings }: Props) {
   const [pending, start] = useTransition();
-  const [draft, setDraft] = useState<ZendeskConfig>(config);
   const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
-  const [waiting, setWaiting] = useState(false);
   const [rehearsal, setRehearsal] = useState(false);
   const [account, setAccount] = useState<string | null>(null);
   const { client, error: refoldError } = useRefold(refoldEnabled);
-  const pollUntil = useRef(0);
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(config);
   const fail = (e: unknown) => setMessage({ tone: 'bad', text: e instanceof Error ? e.message : typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : String(e) });
 
   /** Asks Refold whether Zendesk is connected for the Gainsight_CX linked account, and records it. */
@@ -44,7 +38,7 @@ export function ZendeskPanel({ status, syncActive, config, refoldEnabled, zendes
     const app = await client.sdk.getApp(zendeskSlug);
     const connected = isAppConnected(app);
     const first = app.connected_accounts?.find((a) => a.status !== 'expired');
-    setAccount(first?.identifier ? String(first.identifier) : null);
+    setAccount(accountLabel(first?.identifier));
     if (connected !== (status === 'connected')) await syncZendeskConnection(connected);
     return connected;
   }, [client, zendeskSlug, status]);
@@ -57,7 +51,7 @@ export function ZendeskPanel({ status, syncActive, config, refoldEnabled, zendes
       async (app) => {
         if (!live) return;
         const first = app.connected_accounts?.find((a) => a.status !== 'expired');
-        setAccount(first?.identifier ? String(first.identifier) : null);
+        setAccount(accountLabel(first?.identifier));
         const connected = isAppConnected(app);
         if (connected !== (status === 'connected')) await syncZendeskConnection(connected);
       },
@@ -68,76 +62,23 @@ export function ZendeskPanel({ status, syncActive, config, refoldEnabled, zendes
     };
   }, [client, zendeskSlug, status]);
 
-  // After the portal opens, poll Refold until the connection shows up.
-  useEffect(() => {
-    if (!waiting || !client) return;
-    const id = setInterval(async () => {
-      if (Date.now() > pollUntil.current) {
-        setWaiting(false);
-        return;
-      }
-      try {
-        if (await check()) setWaiting(false);
-      } catch {
-        /* keep polling */
-      }
-    }, POLL_MS);
-    return () => clearInterval(id);
-  }, [waiting, client, check]);
-
-  const openPortal = () => {
-    setMessage(null);
-    // Open the tab inside the click so the browser doesn't block it, then point it at the portal.
-    const tab = window.open('about:blank', '_blank');
-    start(async () => {
-      const r = await createZendeskConnectUrl();
-      if (r.url) {
-        if (tab) tab.location.href = r.url;
-        else window.location.href = r.url;
-        pollUntil.current = Date.now() + POLL_FOR_MS;
-        setWaiting(true);
-      } else {
-        tab?.close();
-        if (!refoldEnabled) setRehearsal(true);
-        else setMessage({ tone: 'bad', text: r.error ?? 'Could not open the Refold connect portal.' });
-      }
-    });
-  };
-
-  const setWorkflow = async (enabled: boolean) => {
-    if (!client || !workflowId) return;
-    const cfg = await client.sdk.config({ slug: zendeskSlug });
-    if (cfg.config_id) {
-      await client.sdk.toggleConfigWorkflow({ slug: zendeskSlug, config_id: cfg.config_id, workflow_id: workflowId, enabled });
-    } else {
-      await client.sdk.updateConfig({ slug: zendeskSlug, fields: {}, workflows: [{ id: workflowId, enabled, fields: {} }] });
-    }
-  };
-
-  const save = (activate: boolean) =>
-    start(async () => {
-      try {
-        if (activate) await setWorkflow(true);
-        const r = await saveZendeskSync(draft, activate);
-        setMessage(r.ok ? { tone: 'good', text: activate ? 'Your Zendesk sync is active.' : 'Settings saved.' } : { tone: 'bad', text: r.message ?? 'Could not save.' });
-      } catch (e) {
-        fail(e);
-      }
+  const portal = usePortalConnect({ slug: 'zendesk', check });
+  const openPortal = () =>
+    portal.open((error) => {
+      if (!refoldEnabled) setRehearsal(true);
+      else setMessage({ tone: 'bad', text: error ?? 'Could not open the Refold connect portal.' });
     });
 
-  const pause = () =>
+  const setActive = (active: boolean) =>
     start(async () => {
-      try {
-        await setWorkflow(false);
-        await setZendeskSync(false);
-      } catch (e) {
-        fail(e);
-      }
+      const r = await setZendeskActive(active);
+      setMessage({ tone: r.ok ? 'good' : 'bad', text: r.message });
     });
 
   const disconnect = () =>
     start(async () => {
       try {
+        if (syncActive) await setZendeskActive(false);
         if (client) await client.sdk.disconnect(zendeskSlug);
         await disconnectZendesk();
         setAccount(null);
@@ -145,8 +86,6 @@ export function ZendeskPanel({ status, syncActive, config, refoldEnabled, zendes
         fail(e);
       }
     });
-
-  const setMapping = (i: number, patch: Partial<FieldMapping>) => setDraft((d) => ({ ...d, mappings: d.mappings.map((m, k) => (k === i ? { ...m, ...patch } : m)) }));
 
   const refoldNote = refoldEnabled ? (
     <span className="text-xs text-muted">
@@ -161,13 +100,13 @@ export function ZendeskPanel({ status, syncActive, config, refoldEnabled, zendes
           <div>
             <div className="text-sm font-medium">Connect your Zendesk account</div>
             <p className="mt-0.5 text-sm text-muted">
-              {waiting
+              {portal.waiting
                 ? 'Finish connecting in the Refold tab that just opened. This page updates by itself once Zendesk is connected.'
                 : 'Opens the secure Refold connect portal. Credentials are stored by Refold, never in Gainsight CX.'}
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {waiting && (
+            {portal.waiting && (
               <>
                 <span className="flex items-center gap-2 text-xs text-muted">
                   <span className="h-3 w-3 animate-spin rounded-full border-2 border-brand border-t-transparent" />
@@ -178,14 +117,15 @@ export function ZendeskPanel({ status, syncActive, config, refoldEnabled, zendes
                 </button>
               </>
             )}
-            <button onClick={openPortal} disabled={pending} className="rounded-lg bg-[#03363d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0b4a52] disabled:opacity-60">
-              {waiting ? 'Reopen portal' : pending ? 'Opening…' : 'Connect Zendesk'}
+            <button onClick={openPortal} disabled={portal.opening} className="rounded-lg bg-[#03363d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0b4a52] disabled:opacity-60">
+              {portal.waiting ? 'Reopen portal' : portal.opening ? 'Opening…' : 'Connect Zendesk'}
             </button>
+            {portal.waiting && <StopButton onClick={portal.cancel} />}
           </div>
         </div>
         <div className="flex items-center justify-between">
           {refoldNote}
-          {message && <span className="text-sm text-bad">{message.text}</span>}
+          {(message || portal.error) && <span className="text-sm text-bad">{message?.text ?? portal.error}</span>}
         </div>
         <Modal open={rehearsal} onClose={() => setRehearsal(false)} title="Connect Zendesk">
           <div className="space-y-4 text-sm">
@@ -226,16 +166,11 @@ export function ZendeskPanel({ status, syncActive, config, refoldEnabled, zendes
             </span>
           ) : (
             <span>
-              Zendesk is connected{account ? ` as ${account}` : ''}{connectedAgo ? ` · ${connectedAgo}` : ''}. Choose what to sync, then activate.
+              Zendesk is connected{account ? ` as ${account}` : ''}{connectedAgo ? ` · ${connectedAgo}` : ''}. Save the settings below, then activate the sync.
             </span>
           )}
         </div>
         <div className="flex items-center gap-2">
-          {syncActive && (
-            <button onClick={pause} disabled={pending} className="rounded-md border border-good/30 bg-white px-3 py-1 text-xs font-medium text-good hover:bg-good-soft">
-              Pause sync
-            </button>
-          )}
           <button onClick={disconnect} disabled={pending} className="rounded-md px-2 py-1 text-xs font-medium text-muted hover:text-bad">
             Disconnect
           </button>
@@ -243,113 +178,32 @@ export function ZendeskPanel({ status, syncActive, config, refoldEnabled, zendes
       </div>
 
       <div>
-        <div className="mb-3">
-          <div className="text-sm font-semibold">Sync tickets</div>
-          <div className="text-xs text-muted">Zendesk → Gainsight CX · every 1 minute · delta sync on updated_at</div>
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <div className="text-sm font-semibold">Sync settings</div>
+            <div className="text-xs text-muted">Zendesk → Gainsight CX · every 1 minute · stored in the Refold project &quot;Gainsight CX - Zendesk&quot;</div>
+          </div>
+          <ConfigureOnRefold app="zendesk" />
         </div>
-        <div className="grid grid-cols-1 gap-4 rounded-xl border border-line p-4 md:grid-cols-3">
-          <div>
-            <label className="text-xs font-medium text-muted">Ticket statuses to sync</label>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {ZENDESK_STATUSES.map((s) => {
-                const on = draft.statuses.includes(s);
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setDraft((d) => ({ ...d, statuses: on ? d.statuses.filter((x) => x !== s) : [...d.statuses, s] }))}
-                    className={cx('rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', on ? 'bg-brand-soft text-brand ring-brand/30' : 'bg-white text-muted ring-line hover:text-ink')}
-                  >
-                    {STATUS_LABELS[s]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted" htmlFor="zd-priority">
-              Minimum priority
-            </label>
-            <select
-              id="zd-priority"
-              value={draft.min_priority}
-              onChange={(e) => setDraft((d) => ({ ...d, min_priority: e.target.value as ZendeskConfig['min_priority'] }))}
-              className="mt-2 w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-sm"
-            >
-              <option value="low">Low and above (all tickets)</option>
-              <option value="normal">Normal and above</option>
-              <option value="high">High and urgent</option>
-              <option value="urgent">Urgent only</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted" htmlFor="zd-link">
-              Link tickets to customers by
-            </label>
-            <select
-              id="zd-link"
-              value={draft.link_by}
-              onChange={(e) => setDraft((d) => ({ ...d, link_by: e.target.value as ZendeskConfig['link_by'] }))}
-              className="mt-2 w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-sm"
-            >
-              <option value="requester_email">Requester email (person, then account)</option>
-              <option value="email_domain">Requester email domain (account only)</option>
-            </select>
-          </div>
-        </div>
+        {settings}
       </div>
 
-      <div>
-        <div className="mb-2 text-sm font-semibold">Field mapping</div>
-        <div className="overflow-hidden rounded-xl border border-line">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-line bg-canvas/60 text-left text-[11px] uppercase tracking-wide text-muted">
-                <th className="px-4 py-2 font-semibold">Zendesk field</th>
-                <th className="w-8" />
-                <th className="px-4 py-2 font-semibold">Gainsight CX field</th>
-                <th className="px-4 py-2 font-semibold">Transform</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {draft.mappings.map((m, i) => (
-                <tr key={m.source}>
-                  <td className="px-4 py-2">
-                    <code className="font-mono text-xs text-ink">{m.source}</code>
-                  </td>
-                  <td className="text-center text-slate-400">→</td>
-                  <td className="px-4 py-2">
-                    {m.editable ? (
-                      <select value={m.target} onChange={(e) => setMapping(i, { target: e.target.value })} className="rounded-md border border-line bg-white px-2 py-1 font-mono text-xs">
-                        {ticketFields.map((f) => (
-                          <option key={f.name} value={f.name}>
-                            {f.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <code className={cx('font-mono text-xs', m.target.endsWith('_c') ? 'text-violet-700' : 'text-ink')}>{m.target}</code>
-                    )}
-                  </td>
-                  <td className="px-4 py-2 text-xs text-muted">{m.transform ?? 'Direct'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
         {refoldNote ?? <span />}
         <div className="flex items-center gap-3">
           {message && <span className={cx('text-sm', message.tone === 'good' ? 'text-good' : 'text-bad')}>{message.text}</span>}
           {syncActive ? (
-            <button onClick={() => save(false)} disabled={pending || !dirty} className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
-              {pending ? 'Saving…' : 'Save changes'}
+            <button onClick={() => setActive(false)} disabled={pending} className="rounded-lg border border-line bg-white px-4 py-2 text-sm font-semibold text-ink hover:bg-canvas disabled:opacity-60">
+              {pending ? 'Pausing…' : 'Pause sync'}
             </button>
           ) : (
-            <button onClick={() => save(true)} disabled={pending} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand/90 disabled:opacity-60">
-              {pending ? 'Activating…' : 'Save & activate sync'}
+            <button
+              onClick={() => setActive(true)}
+              disabled={pending || !workflowReady}
+              title={workflowReady ? 'Turn on the ticket-sync workflow in Refold' : 'The sync workflow is not published yet'}
+              className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
+            >
+              {pending ? 'Activating…' : 'Activate sync'}
             </button>
           )}
         </div>
