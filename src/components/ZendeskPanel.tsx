@@ -8,6 +8,7 @@ import { accountLabel, isAppConnected, useRefold } from './useRefold';
 import { usePortalConnect } from './usePortalConnect';
 import { StopButton } from './StopButton';
 import { ConfigureOnRefold } from './ConfigureOnRefold';
+import { Collapsible } from './Collapsible';
 
 interface Props {
   status: 'connected' | 'disconnected';
@@ -166,7 +167,7 @@ export function ZendeskPanel({ status, syncActive, refoldEnabled, zendeskSlug, w
             </span>
           ) : (
             <span>
-              Zendesk is connected{account ? ` as ${account}` : ''}{connectedAgo ? ` · ${connectedAgo}` : ''}. Save the settings below, then activate the sync.
+              Zendesk is connected{account ? ` as ${account}` : ''}{connectedAgo ? ` · ${connectedAgo}` : ''}. Review the sync settings, then activate the sync.
             </span>
           )}
         </div>
@@ -177,16 +178,13 @@ export function ZendeskPanel({ status, syncActive, refoldEnabled, zendeskSlug, w
         </div>
       </div>
 
-      <div>
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <div className="text-sm font-semibold">Sync settings</div>
-            <div className="text-xs text-muted">Zendesk → Gainsight CX · every 1 minute · stored in the Refold project &quot;Gainsight CX - Zendesk&quot;</div>
-          </div>
-          <ConfigureOnRefold app="zendesk" />
-        </div>
+      <Collapsible
+        title="Sync settings"
+        subtitle={<>Zendesk → Gainsight CX · every 1 minute · stored in the Refold project &quot;Gainsight CX - Zendesk&quot;</>}
+        actions={<ConfigureOnRefold app="zendesk" />}
+      >
         {settings}
-      </div>
+      </Collapsible>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
         {refoldNote ?? <span />}

@@ -9,6 +9,7 @@ import { HubspotControls } from '@/components/HubspotControls';
 import { ZendeskPanel } from '@/components/ZendeskPanel';
 import { ProjectSettings } from '@/components/ProjectSettings';
 import { ConfigureOnRefold } from '@/components/ConfigureOnRefold';
+import { Collapsible } from '@/components/Collapsible';
 
 export const metadata = { title: 'Integrations' };
 
@@ -95,17 +96,12 @@ async function Integrations() {
             </div>
           </div>
         </div>
-        <div className="mt-6 border-t border-line pt-5">
-          <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <div className="text-sm font-semibold">Load settings</div>
-              <div className="text-xs text-muted">Stored in the Refold project &quot;Gainsight CX - HubSpot&quot;</div>
-            </div>
-            <ConfigureOnRefold app="hubspot" />
-          </div>
-          <Suspense fallback={<Skeleton rows={6} />}>
-            <ProjectSettings app="hubspot" />
-          </Suspense>
+        <div className="mt-6">
+          <Collapsible title="Load settings" subtitle={<>Stored in the Refold project &quot;Gainsight CX - HubSpot&quot;</>} actions={<ConfigureOnRefold app="hubspot" />}>
+            <Suspense fallback={<Skeleton rows={6} />}>
+              <ProjectSettings app="hubspot" />
+            </Suspense>
+          </Collapsible>
         </div>
       </Card>
 
