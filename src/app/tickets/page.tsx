@@ -69,7 +69,7 @@ async function TicketsTable({ searchParams }: { searchParams: Promise<SP> }) {
               <StatusPill value={t.priority} />
             </td>
             <td className="max-w-[200px] truncate text-muted">{String(t.requester_email ?? '—')}</td>
-            <td className="max-w-[160px] truncate text-muted">{t.assignee_email ? String(t.assignee_email).split('@')[0] : 'Unassigned'}</td>
+            <td className="max-w-[160px] truncate text-muted">{t.assignee_name ? String(t.assignee_name) : t.assignee_email ? String(t.assignee_email) : 'Unassigned'}</td>
             <td className="text-muted">{String(t.product_area_c ?? '—')}</td>
             <td>
               <SourcePill source={t.source} />

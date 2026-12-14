@@ -178,7 +178,7 @@ export async function listTicketsUI(p: ListParams) {
   const from = 'from tickets t left join accounts a on a.id = t.account_id';
   const [rows, count] = await Promise.all([
     query(
-      `select t.*, a.name as account_name ${from} ${w} order by coalesce(t.opened_at, t.created_at) desc, t.id limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`,
+      `select t.*, a.name as account_name, (select u.name from users u where lower(u.email) = lower(t.assignee_email) limit 1) as assignee_name ${from} ${w} order by coalesce(t.opened_at, t.created_at) desc, t.id limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`,
       args,
     ),
     query<{ total: number }>(`select count(*) as total ${from} ${w}`, countArgs),
