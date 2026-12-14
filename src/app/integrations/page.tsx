@@ -97,7 +97,7 @@ async function Integrations() {
           </div>
         </div>
         <div className="mt-6">
-          <Collapsible title="Load settings" subtitle={<>Stored in the Refold project &quot;Gainsight CX - HubSpot&quot;</>} actions={<ConfigureOnRefold app="hubspot" />}>
+          <Collapsible title="Load settings" subtitle={<>Stored in the Refold project &quot;Hubspot ETL&quot;</>} actions={<ConfigureOnRefold app="hubspot" />}>
             <Suspense fallback={<Skeleton rows={6} />}>
               <ProjectSettings app="hubspot" />
             </Suspense>
