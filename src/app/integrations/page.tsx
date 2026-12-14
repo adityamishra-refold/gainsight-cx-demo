@@ -1,0 +1,181 @@
+import Link from 'next/link';
+import { Suspense } from 'react';
+import { connection } from 'next/server';
+import { getIntegration, recentActivity, recentApiLog, sourceCounts } from '@/lib/queries';
+import { MARKETPLACE, zendeskConfig } from '@/lib/integrations';
+import { MODELS } from '@/lib/models';
+import { ZENDESK_SLUG, refoldConfigured } from '@/lib/refold';
+import { ago, num } from '@/lib/format';
+import { Card, PageHeader, Pill, Skeleton } from '@/components/ui';
+import { EnrichButton } from '@/components/EnrichButton';
+import { ZendeskPanel } from '@/components/ZendeskPanel';
+
+export const metadata = { title: 'Integrations' };
+
+export default function IntegrationsPage() {
+  return (
+    <>
+      <PageHeader
+        title="Integrations"
+        subtitle={
+          <>
+            Bring data from your CRM, help desk and warehouse into Gainsight CX. Integrations are built and run on <strong className="font-medium text-ink">Refold</strong>.
+          </>
+        }
+      />
+      <Suspense fallback={<Card><Skeleton rows={12} /></Card>}>
+        <Integrations />
+      </Suspense>
+    </>
+  );
+}
+
+function Logo({ name, color }: { name: string; color: string }) {
+  return (
+    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white" style={{ background: color }}>
+      {name.slice(0, 1)}
+    </span>
+  );
+}
+
+async function Integrations() {
+  await connection();
+  const [zendesk, hubspotCounts, zendeskCounts, hubspotActivity, ticketLog] = await Promise.all([
+    getIntegration('zendesk'),
+    sourceCounts('hubspot'),
+    sourceCounts('zendesk'),
+    recentActivity(['hubspot'], 5),
+    recentApiLog(8, 'tickets'),
+  ]);
+  const zStatus = (zendesk?.status as 'connected' | 'disconnected') ?? 'disconnected';
+  const zActive = Boolean(zendesk?.sync_active);
+  const ticketFields = MODELS.tickets.fields.filter((f) => !f.readOnly).map((f) => ({ name: f.name, label: f.label, custom: !!f.custom }));
+  const hubspot = MARKETPLACE[0];
+  const zd = MARKETPLACE[1];
+
+  return (
+    <div className="space-y-6">
+      <Card
+        title={
+          <span className="flex items-center gap-3">
+            <Logo name={hubspot.name} color={hubspot.color} />
+            <span>
+              <span className="block">HubSpot</span>
+              <span className="block text-xs font-normal text-muted">CRM · Companies → Customers, Contacts → People</span>
+            </span>
+          </span>
+        }
+        action={<Pill tone="green">Connected</Pill>}
+      >
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="lg:col-span-2">
+            <p className="text-sm text-muted">
+              Run a historical load of every HubSpot company and contact. Refold applies the approved field mapping (custom properties, date formats, owner lookups), loads
+              accounts first and then contacts, linking each contact to its account.
+            </p>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <EnrichButton />
+              <Link href="/accounts?source=hubspot" className="text-sm font-medium text-brand hover:underline">
+                View HubSpot customers
+              </Link>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg bg-canvas p-3">
+              <div className="text-xs text-muted">Customers from HubSpot</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums">{num(hubspotCounts.accounts)}</div>
+            </div>
+            <div className="rounded-lg bg-canvas p-3">
+              <div className="text-xs text-muted">People from HubSpot</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums">{num(hubspotCounts.contacts)}</div>
+            </div>
+            <div className="col-span-2 rounded-lg bg-canvas p-3 text-xs text-muted">
+              Last record written: <span className="text-ink">{hubspotCounts.last_crm_sync ? ago(hubspotCounts.last_crm_sync) : 'never'}</span>
+              {hubspotActivity[0] && (
+                <>
+                  <br />
+                  Last trigger: <span className="text-ink">{String(hubspotActivity[0].title)}</span> · {ago(hubspotActivity[0].created_at)}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card
+        title={
+          <span className="flex items-center gap-3">
+            <Logo name={zd.name} color={zd.color} />
+            <span>
+              <span className="block">Zendesk</span>
+              <span className="block text-xs font-normal text-muted">Support · Tickets → Tickets</span>
+            </span>
+          </span>
+        }
+        action={zStatus === 'connected' ? <Pill tone={zActive ? 'green' : 'blue'}>{zActive ? 'Sync active' : 'Connected'}</Pill> : <Pill>Not connected</Pill>}
+      >
+        <ZendeskPanel
+          status={zStatus}
+          syncActive={zActive}
+          config={zendeskConfig(zendesk?.config)}
+          refoldEnabled={refoldConfigured()}
+          zendeskSlug={ZENDESK_SLUG}
+          workflowId={process.env.REFOLD_ZENDESK_WORKFLOW_ID || null}
+          connectedAgo={zendesk?.connected_at ? ago(zendesk.connected_at) : null}
+          activatedAgo={zendesk?.activated_at ? ago(zendesk.activated_at) : null}
+          ticketFields={ticketFields}
+        />
+        {zStatus === 'connected' && (
+          <div className="mt-6 border-t border-line pt-5">
+            <div className="mb-2 flex items-center justify-between">
+              <div className="text-sm font-semibold">Recent ticket writes</div>
+              <div className="text-xs text-muted">
+                {num(zendeskCounts.tickets)} tickets from Zendesk{zendeskCounts.last_ticket_sync ? ` · last ${ago(zendeskCounts.last_ticket_sync)}` : ''}
+              </div>
+            </div>
+            {ticketLog.length === 0 ? (
+              <p className="text-sm text-muted">No ticket writes yet. Once the sync runs, each write shows here.</p>
+            ) : (
+              <ul className="divide-y divide-line rounded-lg border border-line">
+                {ticketLog.map((l) => (
+                  <li key={String(l.id)} className="flex items-center justify-between gap-3 px-4 py-2 text-xs">
+                    <span className="truncate font-mono">
+                      {String(l.method)} {String(l.path)}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <Pill tone={Number(l.status) >= 400 ? 'red' : 'green'}>
+                        {String(l.status)} {(l.error_code as string) ?? (l.result as string) ?? ''}
+                      </Pill>
+                      <span className="text-muted">{ago(l.created_at)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </Card>
+
+      <div>
+        <h2 className="mb-3 text-sm font-semibold">More integrations</h2>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {MARKETPLACE.slice(2).map((m) => (
+            <div key={m.slug} className="flex items-start gap-3 rounded-xl border border-line bg-white p-4">
+              <Logo name={m.name} color={m.color} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-medium">{m.name}</div>
+                  <Pill>{m.category}</Pill>
+                </div>
+                <p className="mt-1 text-sm text-muted">{m.blurb}</p>
+                <button disabled className="mt-3 rounded-md border border-line px-3 py-1 text-xs font-medium text-muted">
+                  Available on request
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
