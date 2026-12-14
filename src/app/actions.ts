@@ -22,7 +22,7 @@ export interface EnrichResult {
  * Uses the Refold execute API when REFOLD_HUBSPOT_WORKFLOW_ID is set, else a raw HUBSPOT_ENRICH_URL.
  */
 export async function triggerHubspotEnrich(): Promise<EnrichResult> {
-  const payload = { triggered_by: 'gainsight_cx', objects: ['accounts', 'contacts'], requested_at: new Date().toISOString() };
+  const payload = { trigger: 'enrich_button', triggered_by: 'gainsight_cx', objects: ['accounts', 'contacts'], requested_at: new Date().toISOString() };
   const workflowId = process.env.REFOLD_HUBSPOT_WORKFLOW_ID;
 
   if (workflowId && refoldConfigured()) {
