@@ -13,7 +13,7 @@ const users = [
   ['sam.carter@gainsightcx.demo', 'Sam Carter', 'support', 'Support Engineer'],
   ['admin@gainsightcx.demo', 'Demo Admin', 'admin', 'CS Operations'],
   // The Zendesk agent in the demo help desk, so synced tickets map their assignee.
-  ['aditya.mishra@refold.ai', 'Aditya Mishra', 'support', 'Support Agent'],
+  ['aditya.mishra@refold.ai', 'Sriram B', 'support', 'Support Engineer'],
 ];
 
 // name, domain, industry, employees, annual_revenue, arr, stage, health, csm, renewal, city, state, country, tier, region, nps, contract_start, plan, onboarding
