@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useState, useTransition } from 'react';
 import { recordConnection } from '@/app/actions';
 import { EnrichButton } from './EnrichButton';
@@ -106,9 +105,6 @@ export function HubspotControls({ refoldEnabled, slug }: { refoldEnabled: boolea
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <EnrichButton disabled={!canEnrich} />
-        <Link href="/accounts?source=hubspot" className="text-sm font-medium text-brand hover:underline">
-          View HubSpot customers
-        </Link>
         {!canEnrich && connected === false && <span className="text-xs text-muted">Connect HubSpot first.</span>}
       </div>
       {(error || portal.error || sdkError) && <p className="text-sm text-bad">{error ?? portal.error ?? sdkError}</p>}
