@@ -30,10 +30,12 @@ export default function IntegrationsPage() {
   );
 }
 
-function Logo({ name, color }: { name: string; color: string }) {
+/** App logo from Refold's logo CDN (the same icons the Connect Portal shows). */
+function Logo({ slug, name }: { slug: string; name: string }) {
   return (
-    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white" style={{ background: color }}>
-      {name.slice(0, 1)}
+    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-white p-1.5">
+      {/* eslint-disable-next-line @next/next/no-img-element -- small static logos from an external CDN */}
+      <img src={`https://cobalt-app-logos.s3.ap-south-1.amazonaws.com/${slug}/logo.png`} alt={`${name} logo`} className="h-full w-full object-contain" loading="lazy" />
     </span>
   );
 }
@@ -57,7 +59,7 @@ async function Integrations() {
       <Card
         title={
           <span className="flex items-center gap-3">
-            <Logo name={hubspot.name} color={hubspot.color} />
+            <Logo slug={hubspot.slug} name={hubspot.name} />
             <span>
               <span className="block">HubSpot</span>
               <span className="block text-xs font-normal text-muted">CRM · Companies → Customers, Contacts → People</span>
@@ -110,7 +112,7 @@ async function Integrations() {
       <Card
         title={
           <span className="flex items-center gap-3">
-            <Logo name={zd.name} color={zd.color} />
+            <Logo slug={zd.slug} name={zd.name} />
             <span>
               <span className="block">Zendesk</span>
               <span className="block text-xs font-normal text-muted">Support · Tickets → Tickets</span>
@@ -169,7 +171,7 @@ async function Integrations() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {MARKETPLACE.slice(2).map((m) => (
             <div key={m.slug} className="flex items-start gap-3 rounded-xl border border-line bg-white p-4">
-              <Logo name={m.name} color={m.color} />
+              <Logo slug={m.slug} name={m.name} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <div className="font-medium">{m.name}</div>
